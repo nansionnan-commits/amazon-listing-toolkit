@@ -44,8 +44,8 @@
 
 ## 快速开始（普通用户）
 
-1. 到 [**Releases**](https://github.com/nansionnan-commits/amazon-listing-toolkit/releases/latest) 页，下载 `亚马逊工具箱_v1.0.exe`
-2. 放到任意文件夹，双击
+1. 打开 [**Releases v1.0.0**](https://github.com/nansionnan-commits/amazon-listing-toolkit/releases/tag/v1.0.0)，在 Assets 里点 `AmazonToolkit_v1.0.exe` 下载
+2. 下载完可以随手改名成 `亚马逊工具箱.exe`，放到任意文件夹，双击
 3. 点右上角 **「启动抓取浏览器」**，会弹出一个专用 Edge 窗口（和你日常用的 Edge 互不干扰）
 4. 在这个窗口里选一个标签页干活
 
