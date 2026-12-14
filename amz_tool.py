@@ -329,7 +329,12 @@ def gui_main():
                          foreground="#1f4e78", background=BG)
             st.configure("TFrame", background=BG)
             st.configure("TNotebook", background=BG)
-            st.configure("TNotebook.Tab", font=("Microsoft YaHei UI", 10, "bold"), padding=(16, 7))
+            st.configure("TNotebook.Tab", font=("Microsoft YaHei UI", 10), padding=(18, 8))
+            # 选中的标签页：深蓝底白字；未选中：浅灰底深灰字。对比拉满，一眼能看出在哪一页
+            st.map("TNotebook.Tab",
+                   background=[("selected", "#1f4e78"), ("active", "#d9e4ee"), ("!selected", "#e9eef3")],
+                   foreground=[("selected", "#ffffff"), ("active", "#1f4e78"), ("!selected", "#6b7885")],
+                   font=[("selected", ("Microsoft YaHei UI", 10, "bold"))])
             st.configure("Big.TButton", font=("Microsoft YaHei UI", 11, "bold"), padding=(14, 7))
             st.configure("TButton", font=FONT, padding=(10, 5))
             st.configure("TCheckbutton", background=BG, font=FONT)
@@ -349,6 +354,7 @@ def gui_main():
             self.lbl_browser.pack(side="right", padx=(0, 14))
             ttk.Button(head, text="启动抓取浏览器", command=self.on_launch).pack(side="right", padx=6, pady=9)
             ttk.Button(head, text="指定浏览器", command=self.on_pick_browser).pack(side="right", padx=6, pady=9)
+            ttk.Button(head, text="重置浏览器", command=self.on_reset_browser).pack(side="right", padx=6, pady=9)
 
             # 标签页
             self.nb = ttk.Notebook(self)
@@ -429,10 +435,13 @@ def gui_main():
             r2 = ttk.Frame(opt)
             r2.pack(fill="x", padx=10, pady=(0, 8))
             self.var_browser = tk.BooleanVar(value=True)
-            ttk.Checkbutton(r2, text="用浏览器渲染抓（价格/运费完整，推荐）",
-                            variable=self.var_browser).pack(side="left", padx=(0, 16))
+            tk.Checkbutton(r2, text="用浏览器渲染抓（价格/运费完整，推荐）",
+                           variable=self.var_browser, bg=BG, activebackground=BG,
+                           font=FONT, anchor="w", highlightthickness=0, bd=0).pack(side="left", padx=(0, 16))
             self.var_media = tk.BooleanVar(value=True)
-            ttk.Checkbutton(r2, text="下载主图/副图/视频/A+图", variable=self.var_media).pack(side="left", padx=(0, 16))
+            tk.Checkbutton(r2, text="下载主图/副图/视频/A+图", variable=self.var_media,
+                           bg=BG, activebackground=BG, font=FONT, anchor="w",
+                           highlightthickness=0, bd=0).pack(side="left", padx=(0, 16))
             self.btn_list = ttk.Button(r2, text="开始抓取", style="Big.TButton",
                                        command=self.on_listing)
             self.btn_list.pack(side="left")
@@ -503,6 +512,16 @@ def gui_main():
             self.log(f"已记住浏览器：{path}{warn}")
             self.log(f"配置文件：{browser.config_path()}")
             threading.Thread(target=self.ensure_browser, daemon=True).start()
+
+        def on_reset_browser(self):
+            """清掉手动指定的浏览器路径，回到自动查找。"""
+            browser.set_browser_path("")
+            exe = browser.find_browser_exe()
+            self.log("已清除手动指定的浏览器路径。")
+            if exe:
+                self.log(f"自动查找到：{exe}")
+            else:
+                self.log("自动查找也没找到 Edge / Chrome，请点「指定浏览器」手动选一个。")
 
         def set_busy(self, busy):
             state = "disabled" if busy else "normal"
