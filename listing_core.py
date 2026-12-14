@@ -874,12 +874,33 @@ def parse_images(soup, html):
                 out.append(u)
     else:
         # 3) 兜底：没有缩略图槽位时，用主图 + hiRes 列表（仍然只认 /images/I/）
-        main = soup.select_one("#landingImage, #imgBlkFront, #main-image-container img")
+        main = soup.select_one("#landingImage, #imgBlkFront, #main-image-container img, #imgTagWrapperId img")
         if main:
             u = _clean_img_url(main.get("data-old-hires") or main.get("src") or "", strip_size=False)
             if u:
                 out.append(u)
         out.extend(hires)
+
+    # 4) 最后兜底：og:image（几乎每页都有，保证至少能拿到主图）
+    if not out:
+        for sel in ('meta[property="og:image"]', 'meta[name="og:image"]'):
+            node = soup.select_one(sel)
+            if node and node.get("content"):
+                u = _clean_img_url(node["content"], strip_size=False)
+                if u and "grey-pixel" not in u:
+                    out.append(u)
+                    break
+
+    # 5) 最后兜底二：直接扫 HTML 里的 /images/I/ 图池
+    #    （亚马逊新模板有的页面既没有 #altImages 也没有 hiRes，全是 JS 后填的，
+    #      这时只能从 HTML 里捞图，按出现顺序取，避免整份素材只剩 A+）
+    if not out:
+        for m in re.findall(r'https://m\.media-amazon\.com/images/I/[A-Za-z0-9%\-_,.]+\.(?:jpg|jpeg|png)', html):
+            u = _clean_img_url(m, strip_size=False)
+            if u and "grey-pixel" not in u:
+                out.append(u)
+            if len(out) >= 12:
+                break
 
     # 按图片 ID 去重保序
     res, seen = [], set()
@@ -892,20 +913,57 @@ def parse_images(soup, html):
     return res[:20]
 
 
-def parse_videos(html):
-    """视频链接清单（mp4 / 视频 ID）。"""
-    videos = []
-    for m in re.findall(r'"url"\s*:\s*"(https://[^"]+\.mp4[^"]*)"', html):
-        videos.append(m.replace("\\u0026", "&"))
-    for m in re.findall(r'"videoId"\s*:\s*"([A-Za-z0-9_-]{10,})"', html):
-        videos.append(f"amazon-video://{m}")
-    # 去重保序
-    seen, out = set(), []
-    for v in videos:
-        if v not in seen:
-            seen.add(v)
-            out.append(v)
-    return out
+def parse_videos(html, soup=None):
+    """商品主图库的视频（可下载的 mp4 直链）。
+    亚马逊商品视频有三种形态：
+      1. .../<uuid>/default.jobtemplate.mp4          → 原始 mp4，优先用这个
+      2. .../<uuid>/videopreview.jobtemplate.mp4     → 342x192 小预览，作为兜底
+      3. .../<uuid>/default.jobtemplate.hls.m3u8     → 只能流播放（见 parse_video_hls）
+    品牌广告位的 al-na 视频属于「别的商品/店铺宣传」，一律不收。"""
+    def _dedup(seq):
+        seen, out = set(), []
+        for u in seq:
+            if u and u not in seen:
+                seen.add(u)
+                out.append(u)
+        return out
+
+    base = r"https://m\.media-amazon\.com/images/S/vse-vms-transcoding-artifact[^\"\s\\,]+?/"
+    # 原始 mp4 要多一段清晰度后缀才是真能下载的：default.jobtemplate.mp4.480.mp4
+    # 同一个视频可能有多个清晰度，按 id 取最高档
+    best = {}
+    order = []
+    for m in re.finditer(
+            base + r"(default\.jobtemplate\.mp4)\.(\d+)\.mp4", html):
+        url, q = m.group(0), int(m.group(2))
+        vid = url.split("/")[-2] if "/" in url else url
+        if vid not in best:
+            best[vid] = (q, url)
+            order.append(vid)
+        elif q > best[vid][0]:
+            best[vid] = (q, url)
+    if best:
+        return _dedup([best[v][1] for v in order])[:8]
+
+    preview = re.findall(base + r"videopreview\.jobtemplate\.mp4\.default\.mp4", html)
+    if preview:
+        return _dedup(preview)[:8]
+
+    # 老版本页面直接给 mp4 的情况（排除缩略图与 al-na 广告位）
+    direct = re.findall(r"https://m\.media-amazon\.com/images/S/[^\"\s\\,]+?\.mp4(?=/|$)", html)
+    return _dedup([u for u in direct if "/r/" not in u and "al-na-" not in u
+                   and not u.endswith("default.jobtemplate.mp4")])[:8]
+
+
+def parse_video_hls(html):
+    """只能流播放的 HLS 地址（.m3u8）：没法直接存成 mp4，单独记成清单给用户。"""
+    urls = []
+    for m in re.findall(r"https://m\.media-amazon\.com/images/S/vse-vms-transcoding-artifact[^\"\s\\,]+?\.m3u8", html):
+        if "gandalf_preview" in m:
+            continue
+        if m not in urls:
+            urls.append(m)
+    return urls
 
 
 def parse_aplus(soup, html, aplus_images=None):
@@ -926,7 +984,7 @@ def parse_aplus_images(soup, html):
     """A+ 图文模块里的图片链接清单（按页面出现顺序，去重，最多 30 张）。"""
     urls = []
 
-    def add(u):
+    def add(u, aplus_only=False):
         if not u:
             return
         u = u.replace("\\u0026", "&").split(" ")[0].strip()
@@ -940,10 +998,15 @@ def parse_aplus_images(soup, html):
             return
         if "grey-pixel" in u or "transparent-pixel" in u or "spacer" in u.lower():
             return
+        # A+ 图只认 A+ 图床：/images/S/aplus* 或 aplus-media-library。
+        # 否则页面里别的模块（推荐位、评论图、变体图）的图片会被误当成 A+
+        if aplus_only and not ("/images/S/aplus" in u or "aplus-media-library" in u
+                               or "aplus" in u.lower()):
+            return
         if u not in urls:
             urls.append(u)
 
-    # 1) A+ 容器内的 <img>（含 srcset / data-src）
+    # 1) 首选：页面上真正渲染出来的 A+ 模块里的 <img>（顺序与页面一致）
     selectors = [
         "#aplus img", "#aplus_feature_div img", "#aplus3p_feature_div img",
         "#aplusBrandStory_feature_div img", "#aplus-module img",
@@ -954,10 +1017,12 @@ def parse_aplus_images(soup, html):
         for attr in ("src", "data-src", "data-a-hires", "srcset"):
             val = img.get(attr)
             if val:
-                add(val.split(",")[-1].strip().split(" ")[0])
+                add(val.split(",")[-1].strip().split(" ")[0], aplus_only=True)
                 break
+    if urls:
+        return urls[:60]
 
-    # 2) HTML 里的 A+ 专用图床直链
+    # 2) 兜底：整页里 A+ 专用图床的直链（A+ 图一定走 aplus 图床，别处不会）
     for m in re.findall(
         r'https://(?:m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|images-eu\.ssl-images-amazon\.com)'
         r'/images/S/aplus[^"\'\\ ]+',
@@ -965,13 +1030,7 @@ def parse_aplus_images(soup, html):
     ):
         add(m)
 
-    # 3) A+ 模块 JSON 里的图片字段
-    for m in re.findall(r'"imageUrl"\s*:\s*"([^"]+)"', html):
-        add(m)
-    for m in re.findall(r'(?:src|url)\s*:\s*"(https://[^"]*aplus[^"]*)"', html):
-        add(m)
-
-    return urls[:30]
+    return urls[:60]
 
 
 # ----------------------------------------------------------------------------
@@ -1288,7 +1347,8 @@ def scrape_one(scraper, asin, site="com", grab_media=False, use_browser=False,
 
     if grab_media:
         result["images"] = parse_images(soup, html)
-        result["videos"] = parse_videos(html)
+        result["videos"] = parse_videos(html, soup)
+        result["video_hls"] = parse_video_hls(html)
 
     if not result["title"]:
         if re.search(r"Page Not Found|Looking for something\?|Sorry!\s*We couldn|dogs of Amazon", html or "", re.I):
@@ -1487,7 +1547,20 @@ def _download_file(url, dest_path, scraper=None, timeout=(6, 25)):
         resp = requests.get(url, timeout=timeout, headers=headers, stream=True)
         if resp.status_code != 200:
             return False
-        content = resp.content
+        # 单个文件超过 120MB（基本是误抓的长视频）直接放弃，避免整批卡死
+        cl = int(resp.headers.get("Content-Length") or 0)
+        if cl > 120 * 1024 * 1024:
+            return False
+        # 硬性总时长上限：亚马逊偶尔会「一字节一字节地滴」，读超时永远不触发
+        started = time.time()
+        chunks = []
+        for chunk in resp.iter_content(65536):
+            if not chunk:
+                continue
+            chunks.append(chunk)
+            if time.time() - started > 90:
+                return False
+        content = b"".join(chunks)
         if content and len(content) > 1024:
             with open(dest_path, "wb") as f:
                 f.write(content)
@@ -1594,15 +1667,24 @@ def download_media(results, media_dir, scraper=None, log=print):
             # 无专属图：回退商品主图
             variant_main[v_asin] = parent_main
 
-        # 视频
-        for idx, vd_url in enumerate(res.get("videos", [])):
+        # 视频（只下画廊里的，命名从 01 连续，最多 8 个）
+        v_no = 0
+        for vd_url in res.get("videos", [])[:8]:
             if vd_url.startswith("amazon-video://"):
                 continue
-            dest = os.path.join(item_dir, f"视频{idx+1:02d}.mp4")
+            v_no += 1
+            dest = os.path.join(item_dir, f"视频{v_no:02d}.mp4")
             if fetch(vd_url, dest):
                 videos.append(dest)
             else:
                 videos.append("")
+
+        # 只能在线播放的 HLS 视频（.m3u8）无法直接存成 mp4，单独写清单方便后续用工具下载
+        hls = res.get("video_hls", []) or []
+        if hls:
+            with open(os.path.join(item_dir, "视频链接_HLS.txt"), "w", encoding="utf-8") as f:
+                f.write("\n".join(hls))
+            log(f"  [视频] {asin} 另有 {len(hls)} 个在线播放视频（.m3u8），已写入 视频链接_HLS.txt")
 
         # A+ 图文素材
         aplus_local = []
