@@ -44,7 +44,7 @@
 
 ## 快速开始（普通用户）
 
-1. 打开 [**Releases v1.0.0**](https://github.com/nansionnan-commits/amazon-listing-toolkit/releases/tag/v1.0.0)，在 Assets 里点 `AmazonToolkit_v1.0.exe` 下载
+1. 打开 [**Releases**](https://github.com/nansionnan-commits/amazon-listing-toolkit/releases)，下载最新版 `AmazonToolkit_v1.0.1.exe`
 2. 下载完可以随手改名成 `亚马逊工具箱.exe`，放到任意文件夹，双击
 3. 点右上角 **「启动抓取浏览器」**，会弹出一个专用 Edge 窗口（和你日常用的 Edge 互不干扰）
 4. 在这个窗口里选一个标签页干活
@@ -54,6 +54,7 @@
 - 亚马逊可能弹「继续购物 / 验证码」，在那个窗口点一下就行，之后配置会记住
 - 想拿美国站价格和运费，配送地址需要是 10001（纽约）——程序会自动设，失败的话手动改一次
 - 机器上没有 Edge/Chrome（绿色版系统、被卸载过）？点右上角「指定浏览器」手动选 exe，见下一节
+- 指定错了、或者把浏览器删了想恢复自动查找？点右上角 **「重置浏览器」**，一键回到自动查找状态
 
 结果落在 exe 同目录的 `抓取结果\`。
 
@@ -67,6 +68,7 @@
 
 1. 点右上角 **「指定浏览器」**，在弹出的文件框里选中你的浏览器 exe（`msedge.exe` / `chrome.exe` / `brave.exe` 都行）
 2. 选完会立刻尝试启动，路径会记到 `%LOCALAPPDATA%\AmazonToolkit\config.json`，**下次不用再选**
+3. 选错了、或者想回到自动查找：点旁边的 **「重置浏览器」**，配置清空、状态灯恢复自动检测
 
 命令行/Agent 等价的写法：
 
@@ -86,6 +88,33 @@ Start-Process -FilePath $exe -Wait -ArgumentList '--browser-path','D:\Portable\c
 **② 批量抓取 Listing**——粘贴 ASIN 或链接，一行一个或逗号隔开；可选默认站点、收货邮编、抓取间隔，两个勾选项控制渲染通道和素材下载。
 
 ![批量抓取 Listing](docs/ui-tab2.png)
+
+---
+
+## 素材文件夹长什么样（v1.0.1 起的规则）
+
+勾了「下载主图/副图/视频/A+图」之后，每个 ASIN 一个文件夹，命名固定如下：
+
+```
+KOMUEE_KOMUEE 10 Packs 30 oz Glass Meal Prep Containers_B08X4615SC\
+├─ 01_主图.jpg            商品主图（第一张，原图，不压缩）
+├─ 02_副图1.jpg           副图，按页面顺序编号，与主图重复的自动丢掉（MD5 去重）
+├─ 03_副图2.jpg …
+├─ 视频01.mp4             主图库里的商品视频（原始 mp4，不是 342x192 的预览片）
+├─ 视频链接_HLS.txt       只能在线流播的视频地址（.m3u8），需要的话可用 ffmpeg 另行下载
+├─ A+图片\                只收 A+ 图文模块里的图（A+ 专用图床），不会混进副图/推荐位图
+│   ├─ A+01.jpg …
+└─ 变体主图\              每个变体各自的专属主图，文件名带变体 ASIN
+    └─ B09RW2PNL9_White.jpg
+```
+
+三条判定规则（v1.0.0 在这里出过错，v1.0.1 已修）：
+
+| 类别 | 只认什么 | 排除什么 |
+| --- | --- | --- |
+| 主图 / 副图 | 主图库 `#imageBlock` 里的图（副图再走 MD5 去重） | 推荐位、评论图、A+ 图 |
+| 视频 | `vse-vms-transcoding-artifact/<id>/default.jobtemplate.mp4`（原始 mp4） | 342x192 预览片、品牌广告位 `al-na-*` 视频、缩略图 JPG |
+| A+ 图 | 页面上真正渲染出来的 A+ 模块里的图（A+ 专用图床 `aplus-media-library`） | 全页 `"imageUrl"` 扫描（会把副图、推荐位一起抓进来） |
 
 ---
 
@@ -184,7 +213,9 @@ python -m PyInstaller --noconfirm --onefile --windowed --name AmazonToolkit `
 3. **首次运行要人工过一次验证码。** 全新浏览器身份，亚马逊会拦一次；程序自动重试，仍拦着会等你 90 秒。
 4. **杀软可能误报。** PyInstaller onefile 的通病。介意的话用 `--onedir` 打包，文件夹形式误报少。
 5. **亚马逊改版就会失效。** 所有选择器依赖页面结构，改版后需要重新适配——所以才带 `--selftest` 和完整日志。
-6. **只支持 Windows 10/11**，且需要 Edge 或 Chrome（系统基本都自带）。
+6. **只支持 Windows 10/11**，且需要 Edge 或 Chrome（实在没有就用「指定浏览器」指一个 Chromium 内核的，或 `--no-browser` 走静态通道）。
+7. **部分视频拿不到 mp4。** 亚马逊越来越多的商品视频只提供 HLS 流（`.m3u8`），要落地成 mp4 得靠 ffmpeg。程序会把能直接下的 mp4 下下来，剩下的地址写进 `视频链接_HLS.txt`。
+8. **A+ 图数量会很多。** 长图文 A+ 页面单商品可能 40~60 张（含分隔线、小图标），这是页面真实内容，不是重复抓。
 
 ---
 
