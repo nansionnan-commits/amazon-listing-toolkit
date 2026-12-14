@@ -36,6 +36,7 @@ def app_dir():
 BASE_DIR = app_dir()
 OUTPUT_ROOT = os.path.join(BASE_DIR, "抓取结果")
 CDP_PORT = 9222
+START_TAB = 1
 
 SITE_LABELS = [
     ("美国站 amazon.com", "com"),
@@ -345,6 +346,9 @@ def gui_main():
             self.nb.add(self.tab_list, text="② 批量抓取 Listing")
             self._build_search(self.tab_search)
             self._build_listing(self.tab_list)
+            # 命令行 --ui-tab 2 可直接开在第二个标签页（做截图/脚本演示用）
+            if START_TAB == 2:
+                self.nb.select(self.tab_list)
 
             # 日志
             frm = ttk.LabelFrame(self, text="运行日志")
@@ -636,7 +640,15 @@ def gui_main():
 
 
 def main():
+    global START_TAB
     argv = sys.argv[1:]
+    if "--ui-tab" in argv:
+        i = argv.index("--ui-tab")
+        try:
+            START_TAB = int(argv[i + 1])
+        except Exception:  # noqa
+            START_TAB = 1
+        argv = argv[:i] + argv[i + 2:]
     if argv and (argv[0] in ("--cli", "--selftest") or "--cli" in argv or "--selftest" in argv):
         return cli_main(argv)
     return gui_main()
