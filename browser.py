@@ -18,6 +18,57 @@ import cdp
 CREATE_NO_WINDOW = 0x08000000
 
 
+# ---------------------------------------------------------------- 手工指定路径
+def config_path():
+    """配置文件位置：%LOCALAPPDATA%\\AmazonToolkit\\config.json"""
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    d = os.path.join(base, "AmazonToolkit")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:  # noqa
+        pass
+    return os.path.join(d, "config.json")
+
+
+def load_config():
+    try:
+        import json
+        with open(config_path(), "r", encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:  # noqa
+        return {}
+
+
+def save_config(cfg):
+    try:
+        import json
+        with open(config_path(), "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        return True
+    except Exception:  # noqa
+        return False
+
+
+def set_browser_path(path):
+    """记住用户手动指定的浏览器 exe；传空字符串则清除。"""
+    cfg = load_config()
+    cfg["browser_exe"] = (path or "").strip()
+    return save_config(cfg)
+
+
+def configured_browser():
+    p = (load_config().get("browser_exe") or "").strip()
+    return p if p and os.path.exists(p) else None
+
+
+def looks_like_browser(path):
+    """粗校验：是不是 Chromium 系浏览器的 exe（不做硬性限制，只用于提示）。"""
+    name = os.path.basename(path or "").lower()
+    known = ("msedge.exe", "chrome.exe", "chromium.exe", "brave.exe",
+             "opera.exe", "vivaldi.exe", "thorium.exe")
+    return name in known
+
+
 def _reg_paths():
     """从注册表读 App Paths / StartMenuInternet，拿到真实 exe 路径。"""
     out = []
@@ -65,7 +116,13 @@ def _known_paths():
 
 
 def find_browser_exe():
-    """返回可用的 Edge / Chrome 可执行文件路径；都找不到返回 None。"""
+    """返回可用的 Edge / Chrome 可执行文件路径；都找不到返回 None。
+
+    优先级：用户手动指定的路径 -> 注册表 -> 常见安装路径 -> PATH。
+    """
+    p = configured_browser()
+    if p:
+        return p
     for p in _reg_paths():
         if p and os.path.exists(p):
             return p
@@ -93,7 +150,8 @@ def launch(port=9222, profile=None, url="https://www.amazon.com/", log=print):
         return True
     exe = find_browser_exe()
     if not exe:
-        log("没找到 Edge 或 Chrome。请先安装 Microsoft Edge（Windows 10/11 一般自带）。")
+        log("没找到 Edge 或 Chrome。请点界面上的「指定浏览器」手动选中你的浏览器 exe，")
+        log("或者命令行加参数 --browser-path \"D:\\某处\\chrome.exe\"。")
         return False
     profile = profile or default_profile()
     try:

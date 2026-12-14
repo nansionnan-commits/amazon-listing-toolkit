@@ -53,12 +53,31 @@
 
 - 亚马逊可能弹「继续购物 / 验证码」，在那个窗口点一下就行，之后配置会记住
 - 想拿美国站价格和运费，配送地址需要是 10001（纽约）——程序会自动设，失败的话手动改一次
+- 机器上没有 Edge/Chrome（绿色版系统、被卸载过）？点右上角「指定浏览器」手动选 exe，见下一节
 
 结果落在 exe 同目录的 `抓取结果\`。
 
 ---
 
-## 界面
+## 浏览器找不到怎么办？（绿色版 Windows / 被卸载过 Edge）
+
+程序按三级顺序找浏览器：**用户手动指定 → 注册表 `App Paths`/`StartMenuInternet` → 常见安装路径 → `PATH`**。
+
+如果都找不到，界面右上角状态灯会变成黄色 `● 没找到浏览器，点「指定浏览器」`，这时：
+
+1. 点右上角 **「指定浏览器」**，在弹出的文件框里选中你的浏览器 exe（`msedge.exe` / `chrome.exe` / `brave.exe` 都行）
+2. 选完会立刻尝试启动，路径会记到 `%LOCALAPPDATA%\AmazonToolkit\config.json`，**下次不用再选**
+
+命令行/Agent 等价的写法：
+
+```powershell
+Start-Process -FilePath $exe -Wait -ArgumentList '--browser-path','D:\Portable\chrome.exe'
+```
+
+注意：必须是 **Chromium 内核**的浏览器（支持 `--remote-debugging-port`）。Firefox、IE 不行。
+绿色版/便携版只要 exe 路径对就能用，程序会自己建独立的 profile 目录，不碰你日常浏览器的数据。
+
+---
 
 **① 批量搜索关键词**——一行一个关键词，选站点，点开始。右上角是浏览器连接状态灯。
 
@@ -103,6 +122,7 @@ Start-Process -FilePath $exe -Wait -ArgumentList '--cli','listing','-f','asins.t
 | `--no-browser` | 强制走静态 HTTP 通道（快，但拿不到价格运费） |
 | `--json-out` | 结构化结果写到哪，相对路径以 exe 所在目录为基准 |
 | `--port` | 调试端口，默认 `9222` |
+| `--browser-path` | 手动指定浏览器 exe（找不到 Edge/Chrome 时用），会记住到配置文件 |
 | `--selftest` | 只做环境体检 |
 | `--ui-tab 2` | 启动界面时直接停在第二个标签页（做截图/演示用） |
 

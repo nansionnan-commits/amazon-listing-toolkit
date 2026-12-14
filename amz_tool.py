@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 亚马逊工具箱 · 单文件版
 =======================
@@ -80,6 +80,8 @@ def cli_main(argv):
     p.add_argument("--json-out", default="", help="结构化结果 JSON 路径")
     p.add_argument("--selftest", action="store_true", help="只做环境自检")
     p.add_argument("--port", type=int, default=CDP_PORT)
+    p.add_argument("--browser-path", default="",
+                   help="手动指定浏览器 exe（找不到 Edge/Chrome 时用），会记住到配置文件")
     args = p.parse_args(argv)
 
     stream, log_path = _cli_out_stream()
@@ -118,6 +120,14 @@ def cli_main(argv):
     report = {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
               "mode": args.cli, "site": site, "ok": False, "log": log_path}
 
+    # 手动指定浏览器（优先于自动查找），并记住到配置文件
+    if args.browser_path:
+        if os.path.exists(args.browser_path):
+            browser.set_browser_path(args.browser_path)
+            log(f"已记住浏览器：{args.browser_path}")
+        else:
+            log(f"--browser-path 指向的文件不存在：{args.browser_path}")
+
     try:
         if args.selftest:
             exe = browser.find_browser_exe()
@@ -136,6 +146,8 @@ def cli_main(argv):
                 "writable": _writable(OUTPUT_ROOT),
                 "browser": exe,
                 "browser_found": bool(exe),
+                "browser_source": "用户指定" if browser.configured_browser() else "自动查找",
+                "config": browser.config_path(),
                 "port_alive": cdp.port_alive(args.port),
                 "browser_channel_ok": bool(getattr(core, "_PLAYWRIGHT_OK", False)),
                 "modules": mods,
@@ -336,6 +348,7 @@ def gui_main():
                                         font=("Microsoft YaHei UI", 9))
             self.lbl_browser.pack(side="right", padx=(0, 14))
             ttk.Button(head, text="启动抓取浏览器", command=self.on_launch).pack(side="right", padx=6, pady=9)
+            ttk.Button(head, text="指定浏览器", command=self.on_pick_browser).pack(side="right", padx=6, pady=9)
 
             # 标签页
             self.nb = ttk.Notebook(self)
@@ -462,10 +475,34 @@ def gui_main():
 
         def _refresh_browser_state(self):
             alive = cdp.port_alive(CDP_PORT, timeout=1)
-            self.lbl_browser.configure(
-                text="● 抓取浏览器已连接" if alive else "● 浏览器未启动",
-                fg="#9be89b" if alive else "#ff9a9a")
+            if alive:
+                self.lbl_browser.configure(text="● 抓取浏览器已连接", fg="#9be89b")
+            else:
+                exe = browser.find_browser_exe()
+                if exe:
+                    self.lbl_browser.configure(text="● 浏览器未启动", fg="#ff9a9a")
+                else:
+                    self.lbl_browser.configure(text="● 没找到浏览器，点「指定浏览器」", fg="#ffb300")
             self.after(3000, self._refresh_browser_state)
+
+        def on_pick_browser(self):
+            """手动指定浏览器 exe，路径记到 %LOCALAPPDATA%\\AmazonToolkit\\config.json"""
+            from tkinter import filedialog
+            cur = browser.find_browser_exe() or ""
+            path = filedialog.askopenfilename(
+                title="选择 Edge 或 Chrome 的 exe（例如 msedge.exe / chrome.exe）",
+                initialdir=os.path.dirname(cur) if cur else "C:\\Program Files",
+                filetypes=[("浏览器程序", "*.exe"), ("所有文件", "*.*")])
+            if not path:
+                return
+            if not os.path.exists(path):
+                self.log(f"路径不存在：{path}")
+                return
+            browser.set_browser_path(path)
+            warn = "" if browser.looks_like_browser(path) else "（注意：这个文件名不像 Chromium 系浏览器，可能启不了调试端口）"
+            self.log(f"已记住浏览器：{path}{warn}")
+            self.log(f"配置文件：{browser.config_path()}")
+            threading.Thread(target=self.ensure_browser, daemon=True).start()
 
         def set_busy(self, busy):
             state = "disabled" if busy else "normal"
@@ -482,7 +519,7 @@ def gui_main():
             if ok:
                 self.log("浏览器已就绪。若美国站价格或运费不准，请在浏览器里把配送地址改成 10001 一次，之后会记住。")
             else:
-                self.log("没找到 Edge / Chrome。Windows 10/11 一般自带 Edge，请确认已安装。")
+                self.log("没找到 Edge / Chrome。点右上角「指定浏览器」手动选中你的浏览器 exe 即可。")
             return ok
 
         def on_launch(self):
